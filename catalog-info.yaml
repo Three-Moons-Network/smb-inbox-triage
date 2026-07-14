@@ -1,0 +1,18 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: smb-inbox-triage
+  description: >
+    AI-powered email triage & routing, built three ways (AWS / Azure / GCP) on a shared Python core and unified Terraform.
+  annotations:
+    github.com/project-slug: Three-Moons-Network/smb-inbox-triage
+  tags:
+    - python
+    - ai
+    - aws
+    - azure
+    - gcp
+spec:
+  type: service
+  lifecycle: experimental
+  owner: user:linuxlsr
