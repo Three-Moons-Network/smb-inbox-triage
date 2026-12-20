@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Azure Functions v2 entry point — feedback function.
 
@@ -20,49 +19,29 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import sys
-import types
 
 import azure.functions as func
 
-# ── sys.modules alias ─────────────────────────────────────────────────────────
+from src_alias import register
 
-# Pass 1 — leaf modules
-import classifier.models      # noqa: E402
-import observability.tracing  # noqa: E402
-
-# Pass 2 — src namespace
-_here = os.path.dirname(os.path.abspath(__file__))
-_src_mod = types.ModuleType("src")
-_src_mod.__path__ = [_here]   # type: ignore[attr-defined]
-_src_mod.__package__ = "src"
-sys.modules["src"] = _src_mod
-
-for _src_key, _canon_key in [
-    ("src.classifier",            "classifier"),
-    ("src.classifier.models",     "classifier.models"),
-    ("src.observability",         "observability"),
-    ("src.observability.tracing", "observability.tracing"),
-]:
-    if _canon_key in sys.modules:
-        sys.modules[_src_key] = sys.modules[_canon_key]
-
-# Pass 3 — modules with src.* deps
-import feedback.handler                                                      # noqa: E402
-sys.modules.setdefault("src.feedback", sys.modules.get("feedback"))
-sys.modules["src.feedback.handler"] = sys.modules["feedback.handler"]
-
-import feedback.store                                                        # noqa: E402
-sys.modules["src.feedback.store"] = sys.modules["feedback.store"]
+# ── Make 'from src.xxx import' work in the deployed package (see src_alias.py) ──
+register(
+    "classifier",
+    "classifier.models",
+    "observability",
+    "observability.tracing",
+    "feedback",
+    "feedback.store",
+    "feedback.handler",
+)
 
 # ── Application imports ────────────────────────────────────────────────────────
-from feedback.handler import (          # noqa: E402
-    handle_feedback_request,
+from feedback.handler import (
     FeedbackAuthError,
     FeedbackValidationError,
+    handle_feedback_request,
 )
-from observability.tracing import flush as _otel_flush  # noqa: E402
+from observability.tracing import flush as _otel_flush
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +71,7 @@ def feedback(req: func.HttpRequest) -> func.HttpResponse:
     try:
         raw_body = req.get_body().decode("utf-8")
     except Exception:
+        logger.exception("Failed to read the request body")
         raw_body = ""
 
     sig = req.headers.get("X-Webhook-Signature")

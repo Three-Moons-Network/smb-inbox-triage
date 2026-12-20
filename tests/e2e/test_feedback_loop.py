@@ -8,8 +8,9 @@ from __future__ import annotations
 import os
 import time
 import uuid
-import pytest
+
 import httpx
+import pytest
 
 WEBHOOK_URL  = os.environ.get("INTEGRATION_TEST_WEBHOOK_URL")
 FEEDBACK_URL = os.environ.get("INTEGRATION_TEST_FEEDBACK_URL")

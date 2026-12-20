@@ -9,8 +9,9 @@
 #   Place gmail-oauth-credentials.json in this directory (downloaded from
 #   GCP Console → APIs & Services → Credentials → OAuth 2.0 Client IDs)
 
-from google_auth_oauthlib.flow import InstalledAppFlow
 import json
+
+from google_auth_oauthlib.flow import InstalledAppFlow
 
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",

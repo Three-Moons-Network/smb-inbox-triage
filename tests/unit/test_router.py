@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-import pytest
-
-from src.classifier.models import ClassificationResult, Intent, Urgency, Sentiment
-from src.router.rules import route, RoutingDecision
+from src.classifier.models import ClassificationResult, Intent, Sentiment, Urgency
+from src.router.rules import RoutingDecision, route
 
 
 def make_result(**kwargs) -> ClassificationResult:

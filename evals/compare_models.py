@@ -15,7 +15,7 @@ import json
 import sys
 from pathlib import Path
 
-from evals.run_evals import get_adapter, load_golden_dataset, run_evals
+from evals.run_evals import get_adapter, run_evals
 
 ADAPTERS = ["bedrock", "azure_openai", "vertex"]
 
@@ -50,7 +50,7 @@ def run_comparison():
             summary = run_evals(adapter, threshold=0.90)
             summary["estimated_cost_per_1000_emails"] = estimate_cost_per_1000_emails(adapter_name)
             results[adapter_name] = summary
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - skip clouds that are not configured
             print(f"  SKIPPED: {exc}")
             results[adapter_name] = {"error": str(exc), "skipped": True}
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Build the Lambda deployment package for AWS (arm64 / python3.12).
 
@@ -28,7 +27,7 @@ PACKAGE_DIR = os.path.join(ROOT, ".build", "package")
 SRC_DIR = os.path.join(ROOT, "src")
 
 
-def _force_remove(func, path, exc_info) -> None:  # noqa: ANN001
+def _force_remove(func, path, exc_info) -> None:
     """
     Error handler for shutil.rmtree on Windows.
 
@@ -114,6 +113,7 @@ def main() -> None:
         "install",
         "opentelemetry-sdk>=1.24,<2",
         "opentelemetry-exporter-otlp-proto-http>=1.24,<2",
+        "opentelemetry-instrumentation-logging>=0.67b0,<1",
         "--platform", "manylinux2014_aarch64",
         "--target", PACKAGE_DIR,
         "--implementation", "cp",

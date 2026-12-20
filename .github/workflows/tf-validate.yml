@@ -4,49 +4,51 @@ on:
   pull_request:
     paths:
       - "infra/**"
+      - ".github/workflows/tf-validate.yml"
 
+# The environments are validated, not the modules, because only they lock provider versions
 jobs:
   validate-aws:
-    name: Validate AWS module
+    name: Validate AWS
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "~1.8"
       - name: Init (no backend)
         run: terraform init -backend=false
-        working-directory: infra/modules/aws
+        working-directory: infra/environments/aws-dev
       - name: Validate
         run: terraform validate
-        working-directory: infra/modules/aws
+        working-directory: infra/environments/aws-dev
 
   validate-azure:
-    name: Validate Azure module
+    name: Validate Azure
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "~1.8"
       - name: Init (no backend)
         run: terraform init -backend=false
-        working-directory: infra/modules/azure
+        working-directory: infra/environments/azure-dev
       - name: Validate
         run: terraform validate
-        working-directory: infra/modules/azure
+        working-directory: infra/environments/azure-dev
 
   validate-gcp:
-    name: Validate GCP module
+    name: Validate GCP
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "~1.8"
       - name: Init (no backend)
         run: terraform init -backend=false
-        working-directory: infra/modules/gcp
+        working-directory: infra/environments/gcp-dev
       - name: Validate
         run: terraform validate
-        working-directory: infra/modules/gcp
+        working-directory: infra/environments/gcp-dev

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Prompt templates for the email classifier.
 

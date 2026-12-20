@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Cloud Functions 2nd gen entry points for GCP deployment.
 
@@ -15,8 +14,7 @@ Terraform's `archive_file` datasource zips the *contents* of `src/` directly
 The rest of the codebase uses `from src.xxx import` (natural for local dev
 where `src/` is a sub-directory under the project root).  Cloud Functions
 adds the zip root to sys.path, so there is no `src` package unless we
-create one.  The block below injects a namespace-module pointing `src` at
-the zip root, satisfying those imports without touching any existing file.
+create one.  `src_alias.register` does that for every entry point.
 """
 from __future__ import annotations
 
@@ -24,76 +22,33 @@ import base64
 import json
 import logging
 import os
-import sys
-import types
 
-# ── sys.modules alias: make 'from src.xxx import' work at the zip root ────────
-#
-# Problem (naive approach): creating a fake `src` namespace and letting Python
-# import `src.classifier.models` on demand produces a SECOND module object for
-# the same .py file whenever both of these appear in the import graph:
-#
-#     from classifier.models import EmailMessage      # module object A
-#     from src.classifier.models import EmailMessage  # module object B  ← NEW
-#
-# Pydantic v2 validates field types by class identity (type(value) is FieldType),
-# so passing an instance of class-A to a field annotated with class-B raises:
-#   "Input should be a valid dictionary or instance of EmailMessage"
-# even though A and B are byte-for-byte identical.
-#
-# Fix (two-pass import):
-#   Pass 1 — import "leaf" modules (no src.* deps) via canonical path so they
-#             get registered in sys.modules under their canonical key.
-#   Pass 2 — create the src namespace and immediately register aliases that
-#             point to those SAME module objects.  Subsequent `from src.xxx`
-#             imports hit the cache and reuse the canonical objects.
-#   Pass 3 — import modules that DO have src.* deps; they find the pre-seeded
-#             aliases and never create duplicate class objects.
+from src_alias import register
 
-_here = os.path.dirname(os.path.abspath(__file__))
-
-# Pass 1 — leaf modules (stdlib + third-party only, no src.* imports)
-import classifier.models      # noqa: E402
-import observability.tracing  # noqa: E402
-
-# Pass 2 — create src namespace and alias already-loaded canonical modules
-_src_mod = types.ModuleType("src")
-_src_mod.__path__ = [_here]   # type: ignore[attr-defined]
-_src_mod.__package__ = "src"
-sys.modules["src"] = _src_mod
-
-for _src_key, _canon_key in [
-    ("src.classifier",            "classifier"),
-    ("src.classifier.models",     "classifier.models"),
-    ("src.observability",         "observability"),
-    ("src.observability.tracing", "observability.tracing"),
-]:
-    if _canon_key in sys.modules:
-        sys.modules[_src_key] = sys.modules[_canon_key]
-
-# Pass 3 — import modules that contain `from src.xxx import` statements.
-# Register each alias immediately so the next module in the chain finds it.
-import classifier.handler                                                    # noqa: E402
-sys.modules["src.classifier.handler"] = sys.modules["classifier.handler"]
-
-import adapters.gcp_vertex                                                   # noqa: E402
-sys.modules.setdefault("src.adapters", sys.modules.get("adapters"))
-sys.modules["src.adapters.gcp_vertex"] = sys.modules["adapters.gcp_vertex"]
-
-import feedback.handler                                                      # noqa: E402
-sys.modules.setdefault("src.feedback", sys.modules.get("feedback"))
-sys.modules["src.feedback.handler"] = sys.modules["feedback.handler"]
+# ── Make 'from src.xxx import' work in the deployed package (see src_alias.py) ──
+register(
+    "classifier",
+    "classifier.models",
+    "observability",
+    "observability.tracing",
+    "classifier.handler",
+    "adapters",
+    "adapters.gcp_vertex",
+    "feedback",
+    "feedback.store",
+    "feedback.handler",
+)
 
 # ── Application imports (all module objects now canonical) ────────────────────
-from classifier.handler import classify, LLMInvocationError  # noqa: E402
-from adapters.gcp_vertex import VertexAIAdapter               # noqa: E402
-from classifier.models import EmailMessage                     # noqa: E402
-from feedback.handler import (                                 # noqa: E402
-    handle_feedback_request,
+from adapters.gcp_vertex import VertexAIAdapter
+from classifier.handler import LLMInvocationError, classify
+from classifier.models import EmailMessage
+from feedback.handler import (
     FeedbackAuthError,
     FeedbackValidationError,
+    handle_feedback_request,
 )
-from observability.tracing import flush as _otel_flush        # noqa: E402
+from observability.tracing import flush as _otel_flush
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +60,7 @@ _adapter = VertexAIAdapter()
 
 def _save_to_firestore(record) -> None:
     """Persist a ClassificationRecord to Firestore classifications collection."""
-    from google.cloud import firestore  # noqa: PLC0415 — lazy; only used on GCP
+    from google.cloud import firestore
 
     project  = os.environ.get("GOOGLE_CLOUD_PROJECT")
     database = os.environ.get("FIRESTORE_DATABASE", "(default)")
@@ -144,6 +99,7 @@ def handle_webhook(request):
     try:
         body = request.get_json(force=True, silent=True) or {}
     except Exception:
+        logger.exception("Failed to read the request body")
         return ({"error": "Invalid JSON body"}, 400)
 
     # ── Unwrap Pub/Sub push envelope ──────────────────────────────────────────
@@ -157,8 +113,8 @@ def handle_webhook(request):
     try:
         decoded = base64.b64decode(raw_data).decode("utf-8")
         data    = json.loads(decoded)
-    except Exception as exc:
-        logger.error("Failed to decode message.data: %s", exc)
+    except Exception:
+        logger.exception("Failed to decode message.data")
         _otel_flush()
         return ({"error": "Invalid base64/JSON in message.data"}, 400)
 
@@ -188,7 +144,7 @@ def handle_webhook(request):
             source       = data.get("source")     or "gcp_pubsub",
         )
     except Exception as exc:
-        logger.error("Failed to build EmailMessage: %s", exc)
+        logger.exception("Failed to build EmailMessage")
         _otel_flush()
         return ({"error": f"Invalid email payload: {exc}"}, 400)
 
@@ -207,10 +163,10 @@ def handle_webhook(request):
     # ── Persist ───────────────────────────────────────────────────────────────
     try:
         _save_to_firestore(record)
-    except Exception as exc:
+    except Exception:
         # Storage failure is recoverable — logs have the full record.
         # Return 202 so the caller knows classification succeeded.
-        logger.error("Firestore write failed (record still logged): %s", exc)
+        logger.exception("Firestore write failed (record still logged)")
         _otel_flush()
         return ({"status": "classified_not_stored", "record_id": record.record_id}, 202)
 
@@ -269,8 +225,8 @@ def handle_feedback(request):
         except KeyError as exc:
             logger.warning("Feedback record not found: %s", exc)
             return ({"error": f"Record not found: {exc}"}, 404)
-        except Exception as exc:
-            logger.error("Feedback handler error: %s", exc)
+        except Exception:
+            logger.exception("Feedback handler error")
             return ({"error": "Internal server error"}, 500)
     finally:
         _otel_flush()

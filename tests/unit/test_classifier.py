@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import json
 import os
+
 import pytest
 
 # Disable OTel so tests don't need the opentelemetry package installed
 os.environ.setdefault("OBSERVABILITY_ENABLED", "false")
 
-from src.classifier.handler import classify, LLMInvocationError, LLMAdapter
+from src.classifier.handler import LLMAdapter, LLMInvocationError, classify
 from src.classifier.models import (
     ClassificationRecord,
     ClassificationResult,
@@ -19,7 +20,6 @@ from src.classifier.models import (
     Urgency,
 )
 from src.classifier.prompts import build_user_message
-
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 

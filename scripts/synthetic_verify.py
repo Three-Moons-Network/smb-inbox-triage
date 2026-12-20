@@ -28,21 +28,21 @@ import os
 import secrets
 import sys
 import time
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import requests  # pip install requests
 
 SERVICE = "smb-inbox-triage"
 
 
-def gen_trace_ids(n: int) -> List[str]:
+def gen_trace_ids(n: int) -> list[str]:
     # 16-byte hex (128-bit) per W3C trace-context
     return [secrets.token_hex(16) for _ in range(n)]
 
 
-def fire_requests(url: str, trace_ids: List[str], cloud: str) -> List[Dict[str, Any]]:
-    sent: List[Dict[str, Any]] = []
+def fire_requests(url: str, trace_ids: list[str], cloud: str) -> list[dict[str, Any]]:
+    sent: list[dict[str, Any]] = []
     for tid in trace_ids:
         # 8-byte span ID
         sid = secrets.token_hex(8)
@@ -86,7 +86,7 @@ def fire_requests(url: str, trace_ids: List[str], cloud: str) -> List[Dict[str, 
         try:
             r = requests.post(url, headers=headers, json=body, timeout=30)
             ok = r.status_code < 400
-        except Exception as exc:
+        except requests.RequestException as exc:
             ok, r = False, None
             print(f"  ! request failed: {exc}", file=sys.stderr)
         sent.append({
@@ -99,7 +99,7 @@ def fire_requests(url: str, trace_ids: List[str], cloud: str) -> List[Dict[str, 
     return sent
 
 
-def dd_query(path: str, params: Dict[str, Any] = None, body: Any = None) -> Dict[str, Any]:
+def dd_query(path: str, params: dict[str, Any] | None = None, body: Any = None) -> dict[str, Any]:
     site = os.environ.get("DD_SITE", "datadoghq.com")
     base = f"https://api.{site}"
     headers = {
@@ -116,7 +116,7 @@ def dd_query(path: str, params: Dict[str, Any] = None, body: Any = None) -> Dict
     return r.json()
 
 
-def check_traces(trace_ids: List[str], from_ts: int, to_ts: int, cloud: str) -> int:
+def check_traces(trace_ids: list[str], from_ts: int, to_ts: int, cloud: str) -> int:
     # Spans Search API
     body = {
         "data": {
@@ -141,7 +141,7 @@ def check_traces(trace_ids: List[str], from_ts: int, to_ts: int, cloud: str) -> 
     return found
 
 
-def check_logs(trace_ids: List[str], from_ts: int, to_ts: int, cloud: str) -> int:
+def check_logs(trace_ids: list[str], from_ts: int, to_ts: int, cloud: str) -> int:
     body = {
         "filter": {
             "query": f"service:{SERVICE} @cloud.provider:{cloud}",
@@ -187,9 +187,9 @@ def main() -> int:
             return 2
 
     trace_ids = gen_trace_ids(args.count)
-    from_dt = datetime.now(timezone.utc) - timedelta(seconds=30)
+    from_dt = datetime.now(UTC) - timedelta(seconds=30)
     sent = fire_requests(args.url, trace_ids, args.cloud)
-    to_dt = datetime.now(timezone.utc) + timedelta(seconds=args.wait)
+    to_dt = datetime.now(UTC) + timedelta(seconds=args.wait)
 
     ok_sent = sum(1 for s in sent if s["ok"])
     print(f"# sent {ok_sent}/{args.count}")

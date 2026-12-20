@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Pydantic models shared across all cloud adapters.
 
@@ -20,9 +19,8 @@ P43 — `source` is now a StrEnum (EmailSource) rather than a free-form string.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -71,13 +69,13 @@ class EmailMessage(BaseModel):
     """Normalised inbound email — same shape regardless of source."""
 
     message_id:  str           = Field(description="Unique message identifier from the mail provider")
-    thread_id:   Optional[str] = Field(default=None, description="Thread/conversation ID")
+    thread_id:   str | None = Field(default=None, description="Thread/conversation ID")
     from_address: str          = Field(description="Sender email address")
-    from_name:   Optional[str] = Field(default=None, description="Sender display name if available")
+    from_name:   str | None = Field(default=None, description="Sender display name if available")
     to_address:  str           = Field(description="Primary recipient address")
     subject:     str           = Field(description="Email subject line")
     body_text:   str           = Field(description="Plain-text body (stripped of HTML)")
-    body_html:   Optional[str] = Field(default=None, description="Original HTML body if available")
+    body_html:   str | None = Field(default=None, description="Original HTML body if available")
     received_at: str           = Field(description="ISO-8601 timestamp of receipt")
     source:      str           = Field(description="Email provider — see EmailSource enum")
 
@@ -118,11 +116,11 @@ class ClassificationResult(BaseModel):
     urgency:   Urgency   = Field(description="How urgently this needs a response")
     sentiment: Sentiment = Field(description="Overall emotional tone of the email")
     summary:   str       = Field(description="One-sentence summary suitable for a Slack notification")
-    order_id:  Optional[str] = Field(
+    order_id:  str | None = Field(
         default=None,
         description="Order or ticket number extracted from the email body, if present",
     )
-    sender_name: Optional[str] = Field(
+    sender_name: str | None = Field(
         default=None,
         description="Sender's name as they identify themselves in the email body",
     )
@@ -170,7 +168,7 @@ class ClassificationResult(BaseModel):
 
 def _utcnow_iso() -> str:
     """Return current UTC time as ISO-8601 string with Z suffix — P9."""
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 class ClassificationRecord(BaseModel):
@@ -186,13 +184,13 @@ class ClassificationRecord(BaseModel):
     cloud:       str           = Field(description="Cloud platform: aws | azure | gcp")
     latency_ms:  int           = Field(description="End-to-end LLM call latency in milliseconds")
     # P30: typed as non-negative int; None means the adapter did not report usage
-    input_tokens:  Optional[int] = Field(default=None, ge=0)
-    output_tokens: Optional[int] = Field(default=None, ge=0)
+    input_tokens:  int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
     classified_at: str           = Field(
         default_factory=_utcnow_iso,
         description="ISO-8601 UTC timestamp",
     )
-    feedback_correction: Optional[str] = Field(
+    feedback_correction: str | None = Field(
         default=None,
         description="Human-corrected intent, populated via feedback webhook",
     )
