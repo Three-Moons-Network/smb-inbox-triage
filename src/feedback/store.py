@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Feedback store abstraction.
 
@@ -23,14 +22,14 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
 
 def _utcnow() -> str:
     """Return current UTC time as ISO-8601 string with Z suffix — P9."""
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def write_feedback(record_id: str, corrected_intent: str, reviewer: str) -> None:
@@ -62,7 +61,7 @@ def write_feedback(record_id: str, corrected_intent: str, reviewer: str) -> None
 # ── AWS DynamoDB ──────────────────────────────────────────────────────────────
 
 def _write_dynamodb(record_id: str, corrected_intent: str, reviewer: str) -> None:
-    import boto3  # noqa: PLC0415 — optional; not installed on Azure/GCP deploys
+    import boto3
     from botocore.exceptions import ClientError
 
     table_name = os.environ["DYNAMODB_FEEDBACK_TABLE"]
@@ -96,9 +95,9 @@ def _write_dynamodb(record_id: str, corrected_intent: str, reviewer: str) -> Non
 # ── Azure Cosmos DB ───────────────────────────────────────────────────────────
 
 def _write_cosmos(record_id: str, corrected_intent: str, reviewer: str) -> None:
-    from azure.cosmos import CosmosClient              # noqa: PLC0415
-    from azure.cosmos.exceptions import CosmosResourceNotFoundError  # noqa: PLC0415
-    from azure.identity import DefaultAzureCredential  # noqa: PLC0415
+    from azure.cosmos import CosmosClient
+    from azure.cosmos.exceptions import CosmosResourceNotFoundError
+    from azure.identity import DefaultAzureCredential
 
     # COSMOS_CONNECTION_STRING holds the account endpoint URL, not a connection
     # string with a key.  Key-based auth is disabled on the Cosmos account
@@ -129,8 +128,8 @@ def _write_cosmos(record_id: str, corrected_intent: str, reviewer: str) -> None:
 # ── GCP Firestore ─────────────────────────────────────────────────────────────
 
 def _write_firestore(record_id: str, corrected_intent: str, reviewer: str) -> None:
-    from google.cloud import firestore  # noqa: PLC0415
     from google.api_core.exceptions import NotFound
+    from google.cloud import firestore
 
     db      = firestore.Client(project=os.environ["GOOGLE_CLOUD_PROJECT"])
     doc_ref = db.collection("classifications").document(record_id)

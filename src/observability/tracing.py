@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 OpenTelemetry instrumentation wired to Datadog.
 
@@ -61,10 +60,13 @@ from __future__ import annotations
 import json as _json
 import logging
 import os
-from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Generator
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+from typing import TYPE_CHECKING, Any
 
 logger = logging.getLogger(__name__)
+
+SpanValue = str | float | bool
 
 # ── Instrumentation toggle ─────────────────────────────────────────────────────
 _ENABLED = (
@@ -77,10 +79,12 @@ _OTEL_AVAILABLE = False
 if _ENABLED:
     try:
         from opentelemetry import trace
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+            OTLPSpanExporter,
+        )
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         from opentelemetry.trace import StatusCode
         _OTEL_AVAILABLE = True
     except ImportError:
@@ -96,10 +100,14 @@ if _OTEL_AVAILABLE:
         # the underscored ``_logs`` package. The non-underscored ``logs`` import
         # never resolved and silently disabled OTel log export — see
         # https://github.com/open-telemetry/opentelemetry-python/issues/3030.
-        from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-        from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        #
+        # LoggingHandler is no longer in the SDK. It comes from
+        # opentelemetry-instrumentation-logging.
         from opentelemetry._logs import set_logger_provider
+        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.instrumentation.logging.handler import LoggingHandler
+        from opentelemetry.sdk._logs import LoggerProvider
+        from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
         _OTEL_LOGS_AVAILABLE = True
     except ImportError:
         pass  # log exporter is optional; fall back to stdout-only JSON logs
@@ -113,30 +121,34 @@ _OTEL_METRICS_AVAILABLE = False
 if _OTEL_AVAILABLE:
     try:
         from opentelemetry import metrics as _metrics
-        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
+            OTLPMetricExporter,
+        )
+
         # preferred_temporality keys MUST be the SDK instrument classes, NOT the
         # opentelemetry.metrics (API) classes. The OTLP exporter rejects API classes
         # with "Invalid instrument class found <class 'opentelemetry.metrics.Counter'>",
         # which silently disabled metrics. Import the SDK instrument types here.
+        from opentelemetry.sdk.metrics import Counter as _SDKCounter
+        from opentelemetry.sdk.metrics import Histogram as _SDKHistogram
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics import ObservableCounter as _SDKObservableCounter
+        from opentelemetry.sdk.metrics import ObservableGauge as _SDKObservableGauge
         from opentelemetry.sdk.metrics import (
-            Counter as _SDKCounter,
-            UpDownCounter as _SDKUpDownCounter,
-            Histogram as _SDKHistogram,
-            ObservableCounter as _SDKObservableCounter,
             ObservableUpDownCounter as _SDKObservableUpDownCounter,
-            ObservableGauge as _SDKObservableGauge,
         )
+        from opentelemetry.sdk.metrics import UpDownCounter as _SDKUpDownCounter
         from opentelemetry.sdk.metrics.export import (
             AggregationTemporality,
             PeriodicExportingMetricReader,
         )
-        from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
         _OTEL_METRICS_AVAILABLE = True
     except ImportError:
         pass  # metrics exporter is optional
 
 if TYPE_CHECKING:
     from opentelemetry.trace import Span
+
     from src.classifier.models import ClassificationRecord
     from src.router.rules import RoutingDecision
 
@@ -168,7 +180,7 @@ def _otlp_headers() -> dict[str, str]:
     return {"DD-API-KEY": api_key} if api_key else {}
 
 
-def _otel_resource() -> "Resource":
+def _otel_resource() -> Resource:
     return Resource.create({
         "service.name":           os.environ.get("DD_SERVICE", "smb-inbox-triage"),
         "service.version":        os.environ.get("DD_VERSION", "unknown"),
@@ -192,7 +204,7 @@ def _bsp_schedule_delay_ms() -> int:
         return 500
 
 
-def _setup_tracer() -> "trace.Tracer | None":
+def _setup_tracer() -> trace.Tracer | None:
     if not _OTEL_AVAILABLE:
         return None
     try:
@@ -222,17 +234,17 @@ def _setup_tracer() -> "trace.Tracer | None":
         trace.set_tracer_provider(provider)
         return trace.get_tracer("smb-inbox-triage")
     except Exception as exc:
-        logger.warning("OTel tracer setup failed (%s) — running without tracing", exc)
+        logger.warning("OTel tracer setup failed (%s) — running without tracing", exc, exc_info=True)
         return None
 
 
 # ── MeterProvider setup (OTLP metrics → Datadog, delta temporality) ───────────
 
-_meter_provider: "MeterProvider | None" = None
-meter: "_metrics.Meter | None" = None
+_meter_provider: MeterProvider | None = None
+meter: _metrics.Meter | None = None
 
 
-def _setup_meter() -> "_metrics.Meter | None":
+def _setup_meter() -> _metrics.Meter | None:
     """
     Configure OTel metrics with delta temporality (required by Datadog OTLP intake).
 
@@ -268,7 +280,7 @@ def _setup_meter() -> "_metrics.Meter | None":
         _metrics.set_meter_provider(_meter_provider)
         return _metrics.get_meter("smb-inbox-triage")
     except Exception as exc:
-        logger.warning("OTel meter setup failed (%s) — running without metrics", exc)
+        logger.warning("OTel meter setup failed (%s) — running without metrics", exc, exc_info=True)
         return None
 
 
@@ -300,7 +312,7 @@ def _setup_otlp_log_handler() -> bool:
         logging.getLogger().addHandler(otel_log_handler)
         return True
     except Exception as exc:
-        logger.warning("OTel log handler setup failed: %s", exc)
+        logger.warning("OTel log handler setup failed: %s", exc, exc_info=True)
         return False
 
 
@@ -345,15 +357,14 @@ class _DDJsonFormatter(logging.Formatter):
 
         # Inject OTel trace context for log ↔ trace correlation in Datadog
         if _OTEL_AVAILABLE:
-            try:
+            # A formatter cannot log its own failure, and the log line matters more
+            with suppress(Exception):
                 from opentelemetry import trace as _t
                 ctx = _t.get_current_span().get_span_context()
                 if ctx.is_valid:
                     # Datadog expects the LOW 64 bits of the 128-bit trace_id
                     payload["dd"]["trace_id"] = str(ctx.trace_id & 0xFFFF_FFFF_FFFF_FFFF)
                     payload["dd"]["span_id"]  = str(ctx.span_id)
-            except Exception:
-                pass
 
         # Carry any extra={} kwargs from log calls into the JSON payload
         _RESERVED = frozenset(logging.LogRecord.__dict__.keys()) | {
@@ -400,7 +411,7 @@ def configure_logging(level: int = logging.INFO) -> None:
 
 # ── Module-level setup ─────────────────────────────────────────────────────────
 
-tracer: "trace.Tracer | None" = None
+tracer: trace.Tracer | None = None
 
 # OTLP log export is opt-in and OFF by default. Datadog's OTLP receiver — both the
 # Lambda Extension and the Agent sidecar — does NOT accept OTLP logs unless logs
@@ -455,7 +466,7 @@ def flush(timeout_ms: int = 5000) -> None:
                     "OTel trace flush timed out after %dms — spans may be lost", timeout_ms
                 )
     except Exception as exc:
-        logger.warning("OTel trace flush error: %s", exc)
+        logger.warning("OTel trace flush error: %s", exc, exc_info=True)
 
     if _OTLP_LOGS_EXPORT_ENABLED and _OTEL_LOGS_AVAILABLE:
         try:
@@ -468,7 +479,7 @@ def flush(timeout_ms: int = 5000) -> None:
                         "OTel log flush timed out after %dms", timeout_ms
                     )
         except Exception as exc:
-            logger.warning("OTel log flush error: %s", exc)
+            logger.warning("OTel log flush error: %s", exc, exc_info=True)
 
     # Metrics flush — same FaaS freeze problem applies to PeriodicExportingMetricReader.
     if _OTEL_METRICS_AVAILABLE and _meter_provider is not None:
@@ -479,7 +490,7 @@ def flush(timeout_ms: int = 5000) -> None:
                     "OTel metric flush timed out after %dms", timeout_ms
                 )
         except Exception as exc:
-            logger.warning("OTel metric flush error: %s", exc)
+            logger.warning("OTel metric flush error: %s", exc, exc_info=True)
 
 
 # ── Null-safe span context manager ────────────────────────────────────────────
@@ -498,8 +509,8 @@ class _NullSpan:
 @contextmanager
 def span(
     name: str,
-    **attrs: str | int | float | bool,
-) -> Generator["Span | _NullSpan", None, None]:
+    **attrs: SpanValue,
+) -> Generator[Span | _NullSpan, None, None]:
     """
     Context manager that starts an OTel span and yields it.
 
@@ -529,7 +540,7 @@ def span(
 
 # ── Semantic span helpers ──────────────────────────────────────────────────────
 
-def record_llm_call(record: "ClassificationRecord") -> None:
+def record_llm_call(record: ClassificationRecord) -> None:
     """
     Annotate the CURRENT ACTIVE SPAN with classification outcome attributes.
 
@@ -553,10 +564,10 @@ def record_llm_call(record: "ClassificationRecord") -> None:
         s.set_attribute("email.message_id",             record.email.message_id)
         s.set_attribute("email.source",                 record.email.source)
     except Exception as exc:
-        logger.debug("record_llm_call annotation failed: %s", exc)
+        logger.debug("record_llm_call annotation failed: %s", exc, exc_info=True)
 
 
-def record_routing(record: "ClassificationRecord", decision: "RoutingDecision") -> None:
+def record_routing(record: ClassificationRecord, decision: RoutingDecision) -> None:
     """
     Annotate the CURRENT ACTIVE SPAN with routing decision attributes.
 
@@ -574,7 +585,7 @@ def record_routing(record: "ClassificationRecord", decision: "RoutingDecision") 
         s.set_attribute("classification.intent",  record.result.intent.value)
         s.set_attribute("classification.record_id", record.record_id)
     except Exception as exc:
-        logger.debug("record_routing annotation failed: %s", exc)
+        logger.debug("record_routing annotation failed: %s", exc, exc_info=True)
 
 
 def record_feedback(record_id: str, corrected_intent: str, reviewer: str) -> None:
@@ -587,4 +598,4 @@ def record_feedback(record_id: str, corrected_intent: str, reviewer: str) -> Non
             s.set_attribute("feedback.corrected_intent", corrected_intent)
             s.set_attribute("feedback.reviewer",         reviewer)
     except Exception as exc:
-        logger.debug("record_feedback span failed: %s", exc)
+        logger.debug("record_feedback span failed: %s", exc, exc_info=True)

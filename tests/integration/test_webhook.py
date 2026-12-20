@@ -8,10 +8,10 @@ Usage:
 
 from __future__ import annotations
 
-import json
 import os
-import pytest
+
 import httpx
+import pytest
 
 WEBHOOK_URL = os.environ.get("INTEGRATION_TEST_WEBHOOK_URL")
 skip_if_no_url = pytest.mark.skipif(

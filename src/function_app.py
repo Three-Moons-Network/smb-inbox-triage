@@ -13,6 +13,6 @@ import os
 _target = (os.environ.get("FUNCTION_TARGET") or "classifier").lower()
 
 if _target in ("feedback", "feedback_app", "azure_feedback", "azure_feedback_function_app"):
-    from azure_feedback_function_app import app  # noqa: F401
+    from azure_feedback_function_app import app
 else:
-    from azure_function_app import app           # noqa: F401
+    from azure_function_app import app  # noqa: F401

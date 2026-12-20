@@ -12,10 +12,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -40,10 +40,10 @@ jobs:
     needs: lint-and-test
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -51,6 +51,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # The mock matches keywords, so it tops out near 65%. This checks that the
+      # pipeline works, not how good a model is. Same threshold as `make eval`.
       - name: Run evals (mock adapter — no cloud credentials needed)
         run: |
-          python -m evals.run_evals --adapter mock --threshold 0.90
+          python -m evals.run_evals --adapter mock --threshold 0.50

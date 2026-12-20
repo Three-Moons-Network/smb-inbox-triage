@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Feedback webhook handler — cloud-agnostic.
 

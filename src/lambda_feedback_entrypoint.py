@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 AWS Lambda entry point — feedback function.
 
@@ -9,53 +8,33 @@ Handles API Gateway v2 (HTTP API) proxy events.
 
 Import-path note
 ----------------
-Same sys.modules alias technique as lambda_entrypoint.py and src/main.py.
-See lambda_entrypoint.py for full rationale.
+See src_alias.py.
 """
 from __future__ import annotations
 
 import json
 import logging
-import os
-import sys
-import types
 
-# ── sys.modules alias: make 'from src.xxx import' work at the zip root ────────
-# Pass 1 — leaf modules (no src.* imports)
-import classifier.models      # noqa: E402
-import observability.tracing  # noqa: E402
+from src_alias import register
 
-# Pass 2 — create src namespace
-_here = os.path.dirname(os.path.abspath(__file__))
-_src_mod = types.ModuleType("src")
-_src_mod.__path__ = [_here]   # type: ignore[attr-defined]
-_src_mod.__package__ = "src"
-sys.modules["src"] = _src_mod
-
-for _src_key, _canon_key in [
-    ("src.classifier",            "classifier"),
-    ("src.classifier.models",     "classifier.models"),
-    ("src.observability",         "observability"),
-    ("src.observability.tracing", "observability.tracing"),
-]:
-    if _canon_key in sys.modules:
-        sys.modules[_src_key] = sys.modules[_canon_key]
-
-# Pass 3 — modules with src.* deps
-import feedback.handler                                                      # noqa: E402
-sys.modules.setdefault("src.feedback", sys.modules.get("feedback"))
-sys.modules["src.feedback.handler"] = sys.modules["feedback.handler"]
-
-import feedback.store                                                        # noqa: E402
-sys.modules["src.feedback.store"] = sys.modules["feedback.store"]
+# ── Make 'from src.xxx import' work in the deployed package (see src_alias.py) ──
+register(
+    "classifier",
+    "classifier.models",
+    "observability",
+    "observability.tracing",
+    "feedback",
+    "feedback.store",
+    "feedback.handler",
+)
 
 # ── Application imports ────────────────────────────────────────────────────────
-from feedback.handler import (          # noqa: E402
-    handle_feedback_request,
+from feedback.handler import (
     FeedbackAuthError,
     FeedbackValidationError,
+    handle_feedback_request,
 )
-from observability.tracing import flush as _otel_flush  # noqa: E402
+from observability.tracing import flush as _otel_flush
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +127,7 @@ def handler(event: dict, context) -> dict:
         _otel_flush()
         return _response(404, {"error": f"Record not found: {exc}"})
 
-    except Exception as exc:
-        logger.error("Feedback handler error: %s", exc)
+    except Exception:
+        logger.exception("Feedback handler error")
         _otel_flush()
         return _response(500, {"error": "Internal server error"})

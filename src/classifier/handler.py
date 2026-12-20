@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Cloud-agnostic classifier entry point.
 
@@ -27,7 +26,7 @@ import json
 import logging
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
 from src.classifier.models import (
@@ -135,7 +134,7 @@ def classify(email: EmailMessage, adapter: LLMAdapter) -> ClassificationRecord:
             raise ValueError(f"LLM returned malformed JSON: {exc}") from exc
 
         # P9, P29: consistent tz-aware ISO-8601 timestamp
-        classified_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        classified_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
         record = ClassificationRecord(
             record_id=record_id,

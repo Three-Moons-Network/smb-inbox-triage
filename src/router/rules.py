@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Routing rule engine.
 
@@ -21,8 +20,8 @@ P44 — "email_forward" destination added to keep rules.py and destinations.py
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from src.classifier.models import ClassificationResult, Intent, Urgency
 

@@ -24,3 +24,4 @@ vertexai>=1.50,<2
 # handling, no grpcio native dependency, works reliably in Cloud Functions.
 opentelemetry-sdk>=1.24,<2
 opentelemetry-exporter-otlp-proto-http>=1.24,<2
+opentelemetry-instrumentation-logging>=0.67b0,<1

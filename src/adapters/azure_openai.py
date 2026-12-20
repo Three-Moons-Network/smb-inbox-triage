@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Azure OpenAI adapter — Chat Completions with strict json_schema response_format.
 
@@ -27,11 +26,16 @@ import logging
 import os
 import random
 import time
+from typing import TYPE_CHECKING
 
-from openai import AzureOpenAI, APIError, RateLimitError
+from openai import APIError, AzureOpenAI, RateLimitError
 
 from src.classifier.handler import LLMInvocationError
+from src.observability.tracing import SpanValue
 from src.observability.tracing import span as _span
+
+if TYPE_CHECKING:
+    from openai.types.shared_params import ResponseFormatJSONSchema
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +81,7 @@ _STRICT_SCHEMA: dict = {
     },
 }
 
-_RESPONSE_FORMAT = {
+_RESPONSE_FORMAT: ResponseFormatJSONSchema = {
     "type": "json_schema",
     "json_schema": {
         "name":   "ClassificationResult",
@@ -134,14 +138,12 @@ class AzureOpenAIAdapter:
         """
         last_exc: Exception | None = None
 
-        with _span(
-            "gen_ai.azure_openai.chat",
-            **{
-                "gen_ai.system":              "azure.openai",
-                "gen_ai.request.model":       self.model_id,
-                "gen_ai.request.temperature": 0,
-            },
-        ) as s:
+        span_attrs: dict[str, SpanValue] = {
+            "gen_ai.system":              "azure.openai",
+            "gen_ai.request.model":       self.model_id,
+            "gen_ai.request.temperature": 0,
+        }
+        with _span("gen_ai.azure_openai.chat", **span_attrs) as s:
             for attempt in range(_MAX_RETRIES):
                 try:
                     response = self._client.chat.completions.create(

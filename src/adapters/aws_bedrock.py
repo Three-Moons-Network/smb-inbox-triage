@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 AWS Bedrock adapter — Converse API with tool_use for structured JSON output.
 
@@ -32,15 +31,19 @@ import logging
 import os
 import random
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from src.classifier.handler import LLMInvocationError
-from src.classifier.models import ClassificationResult, Intent
+from src.classifier.models import Intent
+from src.observability.tracing import SpanValue
 from src.observability.tracing import span as _span
+
+if TYPE_CHECKING:
+    from mypy_boto3_bedrock_runtime.type_defs import ToolTypeDef
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +66,7 @@ _CLASSIFY_TOOL_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-_CLASSIFY_TOOL: dict[str, Any] = {
+_CLASSIFY_TOOL: ToolTypeDef = {
     "toolSpec": {
         "name":        "classify_email",
         "description": "Classify an inbound business email and extract structured fields.",
@@ -113,14 +116,12 @@ class BedrockAdapter:
         """
         last_exc: Exception | None = None
 
-        with _span(
-            "gen_ai.bedrock.converse",
-            **{
-                "gen_ai.system":             "aws.bedrock",
-                "gen_ai.request.model":      self.model_id,
-                "gen_ai.request.temperature": 0,
-            },
-        ) as s:
+        span_attrs: dict[str, SpanValue] = {
+            "gen_ai.system":             "aws.bedrock",
+            "gen_ai.request.model":      self.model_id,
+            "gen_ai.request.temperature": 0,
+        }
+        with _span("gen_ai.bedrock.converse", **span_attrs) as s:
             for attempt in range(_MAX_RETRIES):
                 try:
                     response = self._client.converse(

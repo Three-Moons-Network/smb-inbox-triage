@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 GCP Vertex AI adapter — Gemini with JSON response schema enforcement.
 
@@ -36,6 +35,11 @@ import random
 import time
 
 import vertexai
+from google.api_core.exceptions import (
+    GoogleAPICallError,
+    ResourceExhausted,
+    ServiceUnavailable,
+)
 from vertexai.generative_models import (
     GenerationConfig,
     GenerativeModel,
@@ -43,13 +47,9 @@ from vertexai.generative_models import (
     HarmCategory,
     SafetySetting,
 )
-from google.api_core.exceptions import (
-    GoogleAPICallError,
-    ResourceExhausted,
-    ServiceUnavailable,
-)
 
 from src.classifier.handler import LLMInvocationError
+from src.observability.tracing import SpanValue
 from src.observability.tracing import span as _span
 
 logger = logging.getLogger(__name__)
@@ -164,14 +164,12 @@ class VertexAIAdapter:
         model     = self._get_model(system_prompt)
         last_exc: Exception | None = None
 
-        with _span(
-            "gen_ai.vertex_ai.generate",
-            **{
-                "gen_ai.system":              "google.vertex_ai",
-                "gen_ai.request.model":       self.model_id,
-                "gen_ai.request.temperature": 0,
-            },
-        ) as s:
+        span_attrs: dict[str, SpanValue] = {
+            "gen_ai.system":              "google.vertex_ai",
+            "gen_ai.request.model":       self.model_id,
+            "gen_ai.request.temperature": 0,
+        }
+        with _span("gen_ai.vertex_ai.generate", **span_attrs) as s:
             for attempt in range(_MAX_RETRIES):
                 try:
                     response = model.generate_content(

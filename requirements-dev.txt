@@ -4,6 +4,10 @@
 pytest>=8.2,<9
 pytest-cov>=5,<6
 
+# Azure entry points (only in src/requirements.txt, because only Azure needs them)
+azure-functions>=1.18,<2
+azure-identity>=1.17,<2
+
 # Linting & type checking
 ruff>=0.4,<1
 mypy>=1.10,<2

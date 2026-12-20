@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 AWS Lambda entry point — classifier function.
 
@@ -19,65 +18,38 @@ contains:
 The rest of the codebase uses ``from src.xxx import`` (natural for local dev
 where ``src/`` is a sub-directory under the project root).  Lambda adds the
 zip root to sys.path, so there is no ``src`` package unless we create one.
-The block below injects a namespace-module pointing ``src`` at the zip root,
-satisfying those imports without touching any other file.
-
-This technique is identical to the one used in src/main.py (GCP entrypoint).
+``src_alias.register`` does that for every entry point.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
-import sys
-import types
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-# ── sys.modules alias: make 'from src.xxx import' work at the zip root ────────
-#
-# Same two-pass strategy as src/main.py — see that file for detailed rationale.
-# Pass 1 — leaf modules (stdlib + third-party only, no src.* imports)
-import classifier.models      # noqa: E402
-import observability.tracing  # noqa: E402
+from src_alias import register
 
-# Pass 2 — create src namespace and alias already-loaded canonical modules
-_here = os.path.dirname(os.path.abspath(__file__))
-_src_mod = types.ModuleType("src")
-_src_mod.__path__ = [_here]   # type: ignore[attr-defined]
-_src_mod.__package__ = "src"
-sys.modules["src"] = _src_mod
-
-for _src_key, _canon_key in [
-    ("src.classifier",            "classifier"),
-    ("src.classifier.models",     "classifier.models"),
-    ("src.observability",         "observability"),
-    ("src.observability.tracing", "observability.tracing"),
-]:
-    if _canon_key in sys.modules:
-        sys.modules[_src_key] = sys.modules[_canon_key]
-
-# Pass 3 — import modules that contain `from src.xxx import` statements.
-import classifier.handler                                                    # noqa: E402
-sys.modules["src.classifier.handler"] = sys.modules["classifier.handler"]
-
-import adapters.aws_bedrock                                                  # noqa: E402
-sys.modules.setdefault("src.adapters", sys.modules.get("adapters"))
-sys.modules["src.adapters.aws_bedrock"] = sys.modules["adapters.aws_bedrock"]
-
-import router.rules                                                          # noqa: E402
-sys.modules.setdefault("src.router", sys.modules.get("router"))
-sys.modules["src.router.rules"] = sys.modules["router.rules"]
-
-import router.destinations                                                   # noqa: E402
-sys.modules["src.router.destinations"] = sys.modules["router.destinations"]
+# ── Make 'from src.xxx import' work in the deployed package (see src_alias.py) ──
+register(
+    "classifier",
+    "classifier.models",
+    "observability",
+    "observability.tracing",
+    "classifier.handler",
+    "adapters",
+    "adapters.aws_bedrock",
+    "router",
+    "router.rules",
+    "router.destinations",
+)
 
 # ── Application imports ────────────────────────────────────────────────────────
-from classifier.handler import classify, LLMInvocationError  # noqa: E402
-from adapters.aws_bedrock import BedrockAdapter               # noqa: E402
-from classifier.models import EmailMessage                     # noqa: E402
-from router.rules import route                                 # noqa: E402
-from router.destinations import dispatch                       # noqa: E402
-from observability.tracing import flush as _otel_flush        # noqa: E402
+from adapters.aws_bedrock import BedrockAdapter
+from classifier.handler import LLMInvocationError, classify
+from classifier.models import EmailMessage
+from observability.tracing import flush as _otel_flush
+from router.destinations import dispatch
+from router.rules import route
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +76,7 @@ def _cold_start_init() -> None:
     secret_name = os.environ.get("SLACK_WEBHOOK_SECRET_NAME")
     if secret_name:
         try:
-            import boto3  # noqa: PLC0415
+            import boto3
             sm = boto3.client(
                 "secretsmanager",
                 region_name=os.environ.get("AWS_REGION_NAME", "us-east-1"),
@@ -120,7 +92,7 @@ def _cold_start_init() -> None:
                 logger.warning("SLACK_WEBHOOK_SECRET_NAME resolved but value is empty")
         except Exception as exc:
             # Non-fatal at cold start — Slack notifications will fail gracefully
-            logger.warning("Failed to load Slack webhook from Secrets Manager: %s", exc)
+            logger.warning("Failed to load Slack webhook from Secrets Manager: %s", exc, exc_info=True)
 
     _adapter = BedrockAdapter()
     _cold_start_done = True
@@ -130,8 +102,9 @@ def _cold_start_init() -> None:
 
 def _save_to_dynamodb(record) -> None:
     """Persist a ClassificationRecord to DynamoDB classifications table."""
-    import boto3  # noqa: PLC0415
-    from decimal import Decimal  # noqa: PLC0415
+    from decimal import Decimal
+
+    import boto3
 
     table_name = os.environ["DYNAMODB_CLASSIFICATIONS_TABLE"]
     dynamodb   = boto3.resource(
@@ -158,7 +131,7 @@ def _save_to_dynamodb(record) -> None:
 
     # TTL: expire the record 90 days from now (Unix epoch seconds)
     doc["expires_at"] = int(
-        (datetime.now(timezone.utc).timestamp()) + (90 * 24 * 60 * 60)
+        (datetime.now(UTC).timestamp()) + (90 * 24 * 60 * 60)
     )
 
     table.put_item(Item=doc)
@@ -169,7 +142,7 @@ def _save_to_dynamodb(record) -> None:
 
 def _publish_event(record) -> None:
     """Publish an EmailClassified event to the EventBridge custom bus."""
-    import boto3  # noqa: PLC0415
+    import boto3
 
     bus_name = os.environ.get("EVENTBRIDGE_BUS_NAME")
     if not bus_name:
@@ -216,7 +189,7 @@ def _publish_event(record) -> None:
         )
     except Exception as exc:
         # Non-fatal — don't fail the webhook response for an event bus error
-        logger.warning("EventBridge publish failed: %s", exc)
+        logger.warning("EventBridge publish failed: %s", exc, exc_info=True)
 
 
 # ── API Gateway response helper ────────────────────────────────────────────────
@@ -296,7 +269,7 @@ def handler(event: dict, context) -> dict:
             source        = data.get("source")     or "webhook",
         )
     except Exception as exc:
-        logger.error("Failed to build EmailMessage: %s", exc)
+        logger.exception("Failed to build EmailMessage")
         _otel_flush()
         return _response(400, {"error": f"Invalid email payload: {exc}"})
 
@@ -316,9 +289,9 @@ def handler(event: dict, context) -> dict:
     stored = True
     try:
         _save_to_dynamodb(record)
-    except Exception as exc:
+    except Exception:
         stored = False
-        logger.error("DynamoDB write failed (record still logged): %s", exc)
+        logger.exception("DynamoDB write failed (record still logged)")
 
     # Publish to EventBridge (non-fatal on failure)
     _publish_event(record)
@@ -328,7 +301,7 @@ def handler(event: dict, context) -> dict:
         decision = route(record.result)
         dispatch(record, decision)
     except Exception as exc:
-        logger.warning("Routing/dispatch failed (non-fatal): %s", exc)
+        logger.warning("Routing/dispatch failed (non-fatal): %s", exc, exc_info=True)
 
     _otel_flush()
 

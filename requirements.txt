@@ -20,3 +20,4 @@ vertexai>=1.50,<2
 # On GCP/Azure: set OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.<dd-site>:443 for direct intake
 opentelemetry-sdk>=1.24,<2
 opentelemetry-exporter-otlp-proto-http>=1.24,<2
+opentelemetry-instrumentation-logging>=0.67b0,<1

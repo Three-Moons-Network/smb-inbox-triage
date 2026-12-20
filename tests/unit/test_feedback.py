@@ -7,8 +7,9 @@ import hashlib
 import hmac
 import json
 import os
-import pytest
 from unittest.mock import patch
+
+import pytest
 
 # Disable auth for most tests — re-enable in auth-specific tests
 os.environ["FEEDBACK_AUTH_DISABLED"] = "true"
@@ -18,7 +19,6 @@ from src.feedback.handler import (
     FeedbackAuthError,
     FeedbackValidationError,
     handle_feedback_request,
-    verify_signature,
 )
 
 

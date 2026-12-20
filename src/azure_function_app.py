@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Azure Functions v2 entry point — classifier function.
 
@@ -14,9 +13,8 @@ function root, so the runtime sees:
 
     classifier/   adapters/   feedback/   observability/   router/
 
-at the top of sys.path — identical to the Lambda and GCP zips.  The same
-two-pass sys.modules alias trick is used here to satisfy `from src.xxx import`
-statements without creating duplicate class objects.
+at the top of sys.path — identical to the Lambda and GCP zips.  See
+src_alias.py for how `from src.xxx import` statements are satisfied.
 
 Env vars (set via Terraform app_settings + Key Vault references)
 -----------------------------------------------------------------
@@ -36,56 +34,32 @@ from __future__ import annotations
 import json
 import logging
 import os
-import sys
-import types
 
 import azure.functions as func
 
-# ── sys.modules alias: make 'from src.xxx import' work at the zip root ────────
-# Same two-pass strategy as src/main.py (GCP) and lambda_entrypoint.py (AWS).
+from src_alias import register
 
-# Pass 1 — leaf modules (stdlib + third-party only, no src.* imports)
-import classifier.models      # noqa: E402
-import observability.tracing  # noqa: E402
-
-# Pass 2 — create src namespace and alias already-loaded canonical modules
-_here = os.path.dirname(os.path.abspath(__file__))
-_src_mod = types.ModuleType("src")
-_src_mod.__path__ = [_here]   # type: ignore[attr-defined]
-_src_mod.__package__ = "src"
-sys.modules["src"] = _src_mod
-
-for _src_key, _canon_key in [
-    ("src.classifier",            "classifier"),
-    ("src.classifier.models",     "classifier.models"),
-    ("src.observability",         "observability"),
-    ("src.observability.tracing", "observability.tracing"),
-]:
-    if _canon_key in sys.modules:
-        sys.modules[_src_key] = sys.modules[_canon_key]
-
-# Pass 3 — modules that contain `from src.xxx import` statements
-import classifier.handler                                                    # noqa: E402
-sys.modules["src.classifier.handler"] = sys.modules["classifier.handler"]
-
-import adapters.azure_openai                                                 # noqa: E402
-sys.modules.setdefault("src.adapters", sys.modules.get("adapters"))
-sys.modules["src.adapters.azure_openai"] = sys.modules["adapters.azure_openai"]
-
-import router.rules                                                          # noqa: E402
-sys.modules.setdefault("src.router", sys.modules.get("router"))
-sys.modules["src.router.rules"] = sys.modules["router.rules"]
-
-import router.destinations                                                   # noqa: E402
-sys.modules["src.router.destinations"] = sys.modules["router.destinations"]
+# ── Make 'from src.xxx import' work in the deployed package (see src_alias.py) ──
+register(
+    "classifier",
+    "classifier.models",
+    "observability",
+    "observability.tracing",
+    "classifier.handler",
+    "adapters",
+    "adapters.azure_openai",
+    "router",
+    "router.rules",
+    "router.destinations",
+)
 
 # ── Application imports ────────────────────────────────────────────────────────
-from classifier.handler import classify, LLMInvocationError  # noqa: E402
-from adapters.azure_openai import AzureOpenAIAdapter          # noqa: E402
-from classifier.models import EmailMessage                     # noqa: E402
-from router.rules import route                                 # noqa: E402
-from router.destinations import dispatch                       # noqa: E402
-from observability.tracing import flush as _otel_flush        # noqa: E402
+from adapters.azure_openai import AzureOpenAIAdapter
+from classifier.handler import LLMInvocationError, classify
+from classifier.models import EmailMessage
+from observability.tracing import flush as _otel_flush
+from router.destinations import dispatch
+from router.rules import route
 
 logger = logging.getLogger(__name__)
 
@@ -110,8 +84,8 @@ def _get_adapter() -> AzureOpenAIAdapter:
 
 def _save_to_cosmos(record) -> None:
     """Persist a ClassificationRecord to Cosmos DB via Managed Identity."""
-    from azure.cosmos import CosmosClient          # noqa: PLC0415
-    from azure.identity import DefaultAzureCredential  # noqa: PLC0415
+    from azure.cosmos import CosmosClient
+    from azure.identity import DefaultAzureCredential
 
     # COSMOS_CONNECTION_STRING holds the account endpoint URL, not a key string.
     # Key-based auth is disabled on the Cosmos account (local_authentication_disabled = true).
@@ -171,6 +145,7 @@ def webhook(req: func.HttpRequest) -> func.HttpResponse:
     try:
         raw_body = req.get_body().decode("utf-8")
     except Exception:
+        logger.exception("Failed to read the request body")
         raw_body = ""
 
     try:
@@ -196,7 +171,7 @@ def webhook(req: func.HttpRequest) -> func.HttpResponse:
             source       = data.get("source")     or "webhook",
         )
     except Exception as exc:
-        logger.error("Failed to build EmailMessage: %s", exc)
+        logger.exception("Failed to build EmailMessage")
         _otel_flush()
         return func.HttpResponse(
             json.dumps({"error": f"Invalid email payload: {exc}"}),
@@ -226,16 +201,16 @@ def webhook(req: func.HttpRequest) -> func.HttpResponse:
     stored = True
     try:
         _save_to_cosmos(record)
-    except Exception as exc:
+    except Exception:
         stored = False
-        logger.error("Cosmos DB write failed (record still logged): %s", exc)
+        logger.exception("Cosmos DB write failed (record still logged)")
 
     # Route + dispatch (non-fatal — Slack/HubSpot/etc. may not be configured)
     try:
         decision = route(record.result)
         dispatch(record, decision)
     except Exception as exc:
-        logger.warning("Routing/dispatch failed (non-fatal): %s", exc)
+        logger.warning("Routing/dispatch failed (non-fatal): %s", exc, exc_info=True)
 
     _otel_flush()
 

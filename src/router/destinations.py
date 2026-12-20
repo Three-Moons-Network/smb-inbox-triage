@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Destination connectors — Slack, HubSpot, Linear, email forward, human queue, archive.
 
@@ -49,7 +48,8 @@ from urllib.parse import urlparse
 import httpx
 
 from src.classifier.models import ClassificationRecord
-from src.observability.tracing import record_routing, span as _span
+from src.observability.tracing import record_routing
+from src.observability.tracing import span as _span
 from src.router.rules import RoutingDecision
 
 logger = logging.getLogger(__name__)
@@ -276,39 +276,38 @@ def create_hubspot_contact_and_deal(
             "classification.intent":    record.result.intent.value,
             "classification.record_id": record.record_id,
         },
-    ):
-        with httpx.Client(timeout=10) as client:
-            # P2: check contact creation response
-            contact_resp = client.post(
-                f"{base}/crm/v3/objects/contacts",
-                json=contact_payload,
-                headers=headers,
+    ), httpx.Client(timeout=10) as client:
+        # P2: check contact creation response
+        contact_resp = client.post(
+            f"{base}/crm/v3/objects/contacts",
+            json=contact_payload,
+            headers=headers,
+        )
+        if contact_resp.status_code not in (200, 201, 409):
+            raise DestinationError(
+                f"HubSpot contact creation failed: HTTP {contact_resp.status_code}"
             )
-            if contact_resp.status_code not in (200, 201, 409):
-                raise DestinationError(
-                    f"HubSpot contact creation failed: HTTP {contact_resp.status_code}"
-                )
 
-            # P2: idempotency — use message_id as external_id
-            deal_payload = {
-                "properties": {
-                    "dealname":    f"Inbound: {record.email.subject[:80]}",
-                    "dealstage":   "appointmentscheduled",
-                    "pipeline":    "default",
-                    "description": record.result.summary,
-                },
-                "associations": [],
-            }
-            deal_resp = client.post(
-                f"{base}/crm/v3/objects/deals",
-                json=deal_payload,
-                headers=headers,
+        # P2: idempotency — use message_id as external_id
+        deal_payload = {
+            "properties": {
+                "dealname":    f"Inbound: {record.email.subject[:80]}",
+                "dealstage":   "appointmentscheduled",
+                "pipeline":    "default",
+                "description": record.result.summary,
+            },
+            "associations": [],
+        }
+        deal_resp = client.post(
+            f"{base}/crm/v3/objects/deals",
+            json=deal_payload,
+            headers=headers,
+        )
+        if deal_resp.status_code not in (200, 201):
+            # P20: log status code only, not resp.text
+            raise DestinationError(
+                f"HubSpot deal creation failed: HTTP {deal_resp.status_code}"
             )
-            if deal_resp.status_code not in (200, 201):
-                # P20: log status code only, not resp.text
-                raise DestinationError(
-                    f"HubSpot deal creation failed: HTTP {deal_resp.status_code}"
-                )
 
     logger.info(
         "HubSpot contact + deal created",
